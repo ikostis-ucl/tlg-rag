@@ -131,6 +131,19 @@ def _extract_date_like_value(value: Any) -> str | None:
         return None
 
 
+def _same_month(date_a: str, date_b: str) -> bool:
+    """True if two date expressions fall in the same calendar month.
+
+    Used to tell whether an extracted TIMEPOINT is merely the injected feeder
+    dateline echoed back, as opposed to a genuine in-query date."""
+    try:
+        da = dateutil_parser.parse(date_a)
+        db = dateutil_parser.parse(date_b)
+        return (da.year, da.month) == (db.year, db.month)
+    except Exception:
+        return str(date_a)[:7] == str(date_b)[:7]
+
+
 def _parse_extraction_json(raw_response: str) -> dict[str, object]:
     default: dict[str, object] = {"TIMEPOINT": [], "ACTOR": [], "DETAIL": [], "TIMEPOINT_BOUND": "none"}
     try:
@@ -279,11 +292,28 @@ class QueryEntityExtractor:
             parsed_bound=str(parsed["TIMEPOINT_BOUND"]),
         )
 
-        # Local retrieval fallback: if LLM extracted no timepoint, use the
-        # feeder-provided query timestamp as a directional cutoff anchor.
-        if normalized_mode == "local" and not timepoints and timestamp != "none":
-            timepoints = [{"date": timestamp, "indicator": "before"}]
-            timepoint_bound = "before"
+        # Local retrieval as-of anchoring. HoH/ConMM queries are answered as of
+        # the feeder dateline. The extractor LLM frequently echoes that dateline
+        # back as an "on" TIMEPOINT with TIMEPOINT_BOUND="none" (instead of the
+        # prompted "before"), which silently disables the as-of chain collapse and
+        # leaks a whole timeline thread. So whenever the query carries no explicit
+        # *in-query* directional anchor, pin the dateline itself as a "before"
+        # cutoff regardless of how the LLM tagged it. Genuine in-query dates or
+        # directions (before/after) are left untouched.
+        if normalized_mode == "local" and timestamp != "none":
+            try:
+                dateline = dateutil_parser.parse(timestamp).date().isoformat()
+            except Exception:
+                dateline = _extract_date_like_value(timestamp) or timestamp[:10]
+            in_query_timepoints = [
+                tp for tp in timepoints if not _same_month(tp["date"], dateline)
+            ]
+            has_explicit_direction = timepoint_bound in {"before", "after"} or any(
+                tp["indicator"] in {"before", "after"} for tp in in_query_timepoints
+            )
+            if not in_query_timepoints and not has_explicit_direction:
+                timepoints = [{"date": dateline, "indicator": "before"}]
+                timepoint_bound = "before"
 
         return QueryEntityExtractionResult(
             original_user_query=original_user_query,
