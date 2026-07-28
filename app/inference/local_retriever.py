@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import calendar
 import re
-from collections import defaultdict, deque
+from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -424,134 +424,59 @@ class LocalRetriever(_BaseRetriever):
             bound: str,
             anchor_dt: datetime | None,
     ) -> list[_CandidateEvent]:
+        """Collapse each timeline thread to its as-of-query boundary event.
+
+        TLG-RAG-Lite: threads are recovered as SAME_THREAD connected components and,
+        within each thread, the single event closest to the query timestamp on the
+        requested side is kept (most recent at-or-before for ``before``, earliest
+        at-or-after for ``after``). No typed state-transition edges are consulted --
+        the boundary is decided purely by TIMEPOINT proximity via
+        ``_select_closest_event``. With no query timepoint (``bound == "none"``) the
+        candidates are returned as-is for the semantic re-ranker to order.
+        """
         if len(events) <= 1:
             return events
-
         if bound not in {"before", "after"}:
             return events
 
         event_by_id = {event.event_id: event for event in events}
-        stable_adj, supersedes_pairs = self._fetch_event_link_pairs(list(event_by_id.keys()))
+        adjacency = self._fetch_same_thread_adjacency(list(event_by_id.keys()))
+        components = self._connected_components(event_by_id.keys(), adjacency)
 
-        # First collapse STABLE_WITH components into one representative event each.
-        stable_components = self._connected_components(event_by_id.keys(), stable_adj)
-        representative_by_member: dict[str, str] = {}
-        representative_events: dict[str, _CandidateEvent] = {}
-        for component in stable_components:
-            component_events = [event_by_id[event_id] for event_id in component if event_id in event_by_id]
-            representative = self._select_closest_event(component_events, bound=bound, anchor_dt=anchor_dt)
-            if representative is None:
-                continue
-            representative_events[representative.event_id] = representative
-            for event_id in component:
-                representative_by_member[event_id] = representative.event_id
-
-        if not representative_events:
-            return []
-
-        # Build component-level supersession graph (newer -> older) between stable representatives.
-        outgoing: dict[str, set[str]] = defaultdict(set)
-        incoming: dict[str, set[str]] = defaultdict(set)
-        chain_adj: dict[str, set[str]] = {rep_id: set() for rep_id in representative_events}
-        for newer_id, older_id in supersedes_pairs:
-            rep_newer = representative_by_member.get(newer_id)
-            rep_older = representative_by_member.get(older_id)
-            if not rep_newer or not rep_older or rep_newer == rep_older:
-                continue
-            if rep_older in outgoing[rep_newer]:
-                continue
-            outgoing[rep_newer].add(rep_older)
-            incoming[rep_older].add(rep_newer)
-            chain_adj.setdefault(rep_newer, set()).add(rep_older)
-            chain_adj.setdefault(rep_older, set()).add(rep_newer)
-
-        chain_components = self._connected_components(representative_events.keys(), chain_adj)
         selected: list[_CandidateEvent] = []
-        for component in chain_components:
-            member_ids = [event_id for event_id in component if event_id in representative_events]
-            if not member_ids:
-                continue
-
-            if bound == "before":
-                boundary_ids = [event_id for event_id in member_ids if not incoming.get(event_id)]
-            else:
-                boundary_ids = [event_id for event_id in member_ids if not outgoing.get(event_id)]
-
-            candidate_ids = boundary_ids or member_ids
-            candidate_events = [representative_events[event_id] for event_id in candidate_ids]
-            chosen = self._select_closest_event(candidate_events, bound=bound, anchor_dt=anchor_dt)
-            if chosen is not None and anchor_dt is not None and chosen.iso_datetime:
-                chosen_dt = _parse_timepoint_datetime(chosen.iso_datetime)
-                if chosen_dt is not None:
-                    is_wrong_side = (bound == "before" and chosen_dt > anchor_dt) or (
-                                bound == "after" and chosen_dt < anchor_dt)
-                    if is_wrong_side:
-                        chosen = self._select_closest_event(
-                            [representative_events[event_id] for event_id in member_ids],
-                            bound=bound,
-                            anchor_dt=anchor_dt,
-                        )
+        for component in components:
+            component_events = [event_by_id[event_id] for event_id in component if event_id in event_by_id]
+            chosen = self._select_closest_event(component_events, bound=bound, anchor_dt=anchor_dt)
             if chosen is not None:
                 selected.append(chosen)
-
         return selected
 
-    def _fetch_event_link_pairs(self, event_ids: list[str]) -> tuple[dict[str, set[str]], list[tuple[str, str]]]:
-        stable_adj: dict[str, set[str]] = {event_id: set() for event_id in event_ids}
+    def _fetch_same_thread_adjacency(self, event_ids: list[str]) -> dict[str, set[str]]:
+        """Undirected SAME_THREAD adjacency restricted to the candidate events."""
+        adjacency: dict[str, set[str]] = {event_id: set() for event_id in event_ids}
         if not event_ids:
-            return stable_adj, []
+            return adjacency
 
         arr = format_id_array(event_ids)
-
-        stable_rows = self._engine().execute(
+        rows = self._engine().execute(
             (
-                f"MATCH (e1:EVENT)-[:STABLE_WITH]->(e2:EVENT) "
+                f"MATCH (e1:EVENT)-[:SAME_THREAD]->(e2:EVENT) "
                 f"WHERE e1.id IN {arr} AND e2.id IN {arr} "
                 "RETURN e1.id, e2.id"
             ),
             "id1 agtype, id2 agtype",
         )
-        for row in stable_rows:
+        for row in rows:
             left_id = AgeQueryEngine.parse_scalar(row[0])
             right_id = AgeQueryEngine.parse_scalar(row[1])
             if not isinstance(left_id, str) or not isinstance(right_id, str):
                 continue
             if left_id == right_id:
                 continue
-            if left_id in stable_adj and right_id in stable_adj:
-                stable_adj[left_id].add(right_id)
-                stable_adj[right_id].add(left_id)
-
-        supersedes_set: set[tuple[str, str]] = set()
-        supersedes_rows = self._engine().execute(
-            (
-                f"MATCH (newer:EVENT)-[:SUPERSEDES]->(older:EVENT) "
-                f"WHERE newer.id IN {arr} AND older.id IN {arr} "
-                "RETURN newer.id, older.id"
-            ),
-            "newer agtype, older agtype",
-        )
-        for row in supersedes_rows:
-            newer_id = AgeQueryEngine.parse_scalar(row[0])
-            older_id = AgeQueryEngine.parse_scalar(row[1])
-            if isinstance(newer_id, str) and isinstance(older_id, str) and newer_id != older_id:
-                supersedes_set.add((newer_id, older_id))
-
-        amended_by_rows = self._engine().execute(
-            (
-                f"MATCH (older:EVENT)-[:AMENDED_BY]->(newer:EVENT) "
-                f"WHERE older.id IN {arr} AND newer.id IN {arr} "
-                "RETURN older.id, newer.id"
-            ),
-            "older agtype, newer agtype",
-        )
-        for row in amended_by_rows:
-            older_id = AgeQueryEngine.parse_scalar(row[0])
-            newer_id = AgeQueryEngine.parse_scalar(row[1])
-            if isinstance(newer_id, str) and isinstance(older_id, str) and newer_id != older_id:
-                supersedes_set.add((newer_id, older_id))
-
-        return stable_adj, sorted(supersedes_set)
+            if left_id in adjacency and right_id in adjacency:
+                adjacency[left_id].add(right_id)
+                adjacency[right_id].add(left_id)
+        return adjacency
 
     @staticmethod
     def _connected_components(event_ids: Iterable[str], adjacency: dict[str, set[str]]) -> list[set[str]]:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from .core import AnchorDetector, EventGraphSnapshot, RelationshipCreator
+from .core import AnchorDetector, EventGraphSnapshot
+from .same_thread_linker import SameThreadLinker
 from ..contracts import EventLinker, GraphWriter
 from ..models import EventContext
 
@@ -12,7 +13,7 @@ class PostWriteEventLinker(EventLinker):
             self,
             writer: GraphWriter,
             anchor_detector: AnchorDetector,
-            relationship_creator: RelationshipCreator,
+            relationship_creator: SameThreadLinker,
             debug: bool = False,
     ) -> None:
         self.writer = writer

@@ -4,7 +4,7 @@ from sentence_transformers import SentenceTransformer
 
 from .age_writer import AgeGraphWriter
 from .entity_deduplicator import EntityDeduplicator
-from .event_linking.core import RelationshipCreator
+from .event_linking.same_thread_linker import SameThreadLinker
 from .event_linking.service import PostWriteEventLinker
 from .event_linking.thread_cluster_strategy import ThreadClusterAnchorDetector
 from .mappers import DatasetParserMapper
@@ -97,20 +97,13 @@ def build_kg_generation_pipeline(
     )
 
     strategy_name = event_linking_strategy.lower().strip()
-    relationship_creator = RelationshipCreator(
-        embedding_model=embedding_model,
-        model_cache_dir=model_cache_dir,
-        max_predecessors=event_link_max_predecessors,
-        relation_judge_band_low=event_link_relation_judge_band_low,
-        stable_restatement_similarity=event_link_stable_restatement_similarity,
-        groq_api_key=groq_api_key,
-        relation_llm_model=event_link_llm_model,
-        llm_seed=llm_seed,
-        embedding_backend=embedding_backend,
-        debug=debug,
-        abl_uniform_relations=abl_uniform_relations,
-        abl_no_relation_judge=abl_no_relation_judge,
-    )
+    # TLG-RAG-Lite: events are linked only by thread membership. Each new event is
+    # attached to the nearest member of its thread with one untyped SAME_THREAD edge;
+    # there are no typed state-transition edges (SUPERSEDES/STABLE_WITH) and no relation
+    # judge. The as-of-query boundary is resolved at retrieval time, per thread, by the
+    # TIMEPOINT closest to the query. The event_link_* / abl_*_relation* arguments are
+    # kept for config parity but are unused by this linker.
+    relationship_creator = SameThreadLinker(debug=debug)
     if strategy_name == "thread_cluster":
         anchor_detector = ThreadClusterAnchorDetector(
             max_predecessors=event_link_max_predecessors,

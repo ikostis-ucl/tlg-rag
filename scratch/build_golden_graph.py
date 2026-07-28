@@ -24,9 +24,9 @@ What "golden" means here
     * link each thread's entities to ALL states of that thread  -> every thread
       is fully connected, so a query anchor gathers the whole chain (no
       fragmentation).
-- Temporal edges: exactly the gold consecutive relations, correct direction:
-    * SUPERSEDES (newer -> older) + AMENDED_BY (older -> newer) for real updates,
-    * STABLE_WITH for pairs whose older member is padded (unchanged state).
+- Thread edges: consecutive gold states linked by a bidirectional SAME_THREAD
+  edge, so each gold thread is exactly one connected component. TLG-RAG-Lite types
+  no relations; the as-of-query state is chosen by TIMEPOINT at retrieval time.
 - graph_node_embeddings: EVENT embeddings copied 1:1; each thread-local entity
   copy gets a copy of its source entity embedding (re-keyed to the golden graph),
   so anchor resolution finds them.
@@ -267,27 +267,25 @@ def main():
                         n_ent_links += 1
         print(f"  {n_entities} thread-local entity nodes, {n_ent_links} entity->event links")
 
-        # ---- Temporal edges (gold consecutive pairs) ----
-        print("Creating gold temporal edges ...")
-        n_sup = n_stab = 0
+        # ---- Thread-membership edges (TLG-RAG-Lite) ----
+        # A thread is one SAME_THREAD connected component. Golden = every gold thread
+        # perfectly connected, so we link consecutive gold states with a bidirectional
+        # SAME_THREAD edge (a spanning path makes the whole thread one component).
+        # Padded vs real no longer matters: the retriever collapses the component to
+        # the state closest to the query timestamp regardless of edge type.
+        print("Creating gold SAME_THREAD edges ...")
+        n_same = 0
         for t, dmap in threads.items():
             depths = sorted(dmap)
             for i in range(len(depths) - 1):
                 newer = dmap[depths[i]]
                 older = dmap[depths[i + 1]]
-                if gold[older]["padded"]:
-                    b.cy(b.g,
-                         "MATCH (a:EVENT {evidence_id:$n}), (c:EVENT {evidence_id:$o}) "
-                         "CREATE (a)-[:STABLE_WITH]->(c)",
-                         {"n": newer, "o": older})
-                    n_stab += 1
-                else:
-                    b.cy(b.g,
-                         "MATCH (a:EVENT {evidence_id:$n}), (c:EVENT {evidence_id:$o}) "
-                         "CREATE (a)-[:SUPERSEDES]->(c), (c)-[:AMENDED_BY]->(a)",
-                         {"n": newer, "o": older})
-                    n_sup += 1
-        print(f"  {n_sup} SUPERSEDES(+AMENDED_BY), {n_stab} STABLE_WITH")
+                b.cy(b.g,
+                     "MATCH (a:EVENT {evidence_id:$n}), (c:EVENT {evidence_id:$o}) "
+                     "CREATE (a)-[:SAME_THREAD]->(c), (c)-[:SAME_THREAD]->(a)",
+                     {"n": newer, "o": older})
+                n_same += 1
+        print(f"  {n_same} SAME_THREAD pairs (bidirectional)")
 
         print("\nGolden graph built:")
         print(f"  db={args.db} graph={args.golden_graph}")

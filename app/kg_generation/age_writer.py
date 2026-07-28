@@ -15,6 +15,7 @@ from .models import (
     GraphEdge,
     GraphNode,
     NodeEmbeddingRecord,
+    SAME_THREAD_LABEL,
     STABLE_WITH_LABEL,
     SUPERSEDES_LABEL,
 )
@@ -236,7 +237,7 @@ class AgeGraphWriter(GraphWriter):
         return self.apply_event_edge_mutations(add_edges=edges, remove_edges=[])
 
     def fetch_event_link_edges(self, event_ids: list[str] | None = None) -> list[GraphEdge]:
-        allowed_labels = [SUPERSEDES_LABEL, AMENDED_BY_LABEL, STABLE_WITH_LABEL]
+        allowed_labels = [SAME_THREAD_LABEL]
         label_list = "[" + ", ".join(quote_cypher_string(label) for label in allowed_labels) + "]"
         filters = [f"type(r) IN {label_list}"]
         if event_ids:
@@ -422,7 +423,7 @@ class AgeGraphWriter(GraphWriter):
 
     @staticmethod
     def _filter_event_link_edges(edges: Iterable[GraphEdge]) -> list[GraphEdge]:
-        allowed_labels = {SUPERSEDES_LABEL, AMENDED_BY_LABEL, STABLE_WITH_LABEL}
+        allowed_labels = {SAME_THREAD_LABEL}
         unique: dict[tuple[str, str, str], GraphEdge] = {}
         for edge in edges:
             if edge.label not in allowed_labels:
