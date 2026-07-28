@@ -229,3 +229,6 @@ HANDOFF.md
 .idea/
 /assets/
 /data/output/
+
+# Local DB dumps and all data artifacts — never to GitHub
+/data/
