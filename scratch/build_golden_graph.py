@@ -40,15 +40,15 @@ Usage
 -----
     .venv/bin/python scratch/build_golden_graph.py \
         --db hoh_eval --collection hoh_eval_collection \
-        --source-graph hoh_eval_collection_graph_ted \
-        --golden-graph hoh_eval_collection_graph_ted_golden
+        --source-graph hoh_eval_collection_graph_tegl \
+        --golden-graph hoh_eval_collection_graph_tegl_golden
 
 Then benchmark it with the normal pipeline (retrieval + generation):
     POSTGRES_DB=hoh_eval ... run_inference.py --mode benchmark \
         --collection-name hoh_eval_collection \
-        --graph-name hoh_eval_collection_graph_ted_golden --retriever-mode local
+        --graph-name hoh_eval_collection_graph_tegl_golden --retriever-mode local
 And/or validate perfection with the diagnostic:
-    .venv/bin/python run_kg_diagnostics.py --graph hoh_eval_collection_graph_ted_golden
+    .venv/bin/python run_kg_diagnostics.py --graph hoh_eval_collection_graph_tegl_golden
 """
 from __future__ import annotations
 
@@ -165,8 +165,8 @@ def main():
     ap = argparse.ArgumentParser(description="Build golden HoH graph")
     ap.add_argument("--db", default="hoh_eval")
     ap.add_argument("--collection", default="hoh_eval_collection")
-    ap.add_argument("--source-graph", default="hoh_eval_collection_graph_ted")
-    ap.add_argument("--golden-graph", default="hoh_eval_collection_graph_ted_golden")
+    ap.add_argument("--source-graph", default="hoh_eval_collection_graph_tegl")
+    ap.add_argument("--golden-graph", default="hoh_eval_collection_graph_tegl_golden")
     ap.add_argument("--embedding-model", default="Qwen/Qwen3-Embedding-0.6B")
     ap.add_argument("--host", default=os.environ.get("POSTGRES_HOST", "localhost"))
     ap.add_argument("--port", default=os.environ.get("POSTGRES_PORT", "5432"))

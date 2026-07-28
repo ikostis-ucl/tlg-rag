@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 load_dotenv(dotenv_path="assets/env/.env")
 
 STRATEGY_GRAPH_SUFFIXES: dict[str, str] = {
-    "thread_cluster": "ted",
+    "thread_cluster": "tegl",
 }
 
 

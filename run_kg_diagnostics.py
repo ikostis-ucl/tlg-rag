@@ -25,7 +25,7 @@ Outputs (written under --output-dir):
 
 Usage:
     .venv/bin/python run_kg_diagnostics.py --db hoh_eval \
-        --collection hoh_eval_collection --graph hoh_eval_collection_graph_trd
+        --collection hoh_eval_collection --graph hoh_eval_collection_graph_tegl
 """
 from __future__ import annotations
 
@@ -609,7 +609,7 @@ def main():
     ap = argparse.ArgumentParser(description="TLG-RAG KG-construction diagnostic")
     ap.add_argument("--db", default="hoh_eval")
     ap.add_argument("--collection", default="hoh_eval_collection")
-    ap.add_argument("--graph", default="hoh_eval_collection_graph_trd")
+    ap.add_argument("--graph", default="hoh_eval_collection_graph_tegl")
     ap.add_argument("--host", default=os.environ.get("POSTGRES_HOST", "localhost"))
     ap.add_argument("--port", default=os.environ.get("POSTGRES_PORT", "5432"))
     ap.add_argument("--env-file", default="assets/env/.env")
