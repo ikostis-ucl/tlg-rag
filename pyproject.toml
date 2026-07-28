@@ -2,7 +2,7 @@
 name = "tlg-rag"
 version = "0.1.0"
 description = "Add your description here"
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.11"
 dependencies = [
     "configargparse>=1.7.5",
     "dotenv>=0.9.9",
