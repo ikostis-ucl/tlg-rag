@@ -9,15 +9,12 @@ from psycopg import sql
 from .contracts import GraphWriter
 from .models import (
     ACTOR_LABEL,
-    AMENDED_BY_LABEL,
     DETAIL_LABEL,
     EventContext,
     GraphEdge,
     GraphNode,
     NodeEmbeddingRecord,
     SAME_THREAD_LABEL,
-    STABLE_WITH_LABEL,
-    SUPERSEDES_LABEL,
 )
 from .utils import quote_cypher_string, validate_sql_identifier
 

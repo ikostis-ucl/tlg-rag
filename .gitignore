@@ -232,3 +232,7 @@ HANDOFF.md
 
 # Local DB dumps and all data artifacts — never to GitHub
 /data/
+
+# Untracked local-only dev tooling
+/scratch/
+/run_kg_diagnostics.py

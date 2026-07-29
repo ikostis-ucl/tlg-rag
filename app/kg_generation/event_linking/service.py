@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .core import AnchorDetector, EventGraphSnapshot
+from .core import AnchorDetector
 from .same_thread_linker import SameThreadLinker
 from ..contracts import EventLinker, GraphWriter
 from ..models import EventContext
@@ -35,7 +35,6 @@ class PostWriteEventLinker(EventLinker):
 
         context_by_id = {**self._context_by_id, **{ctx.event_id: ctx for ctx in new_contexts}}
         candidate_pool = list(self._context_by_id.values())
-        event_graph = EventGraphSnapshot(self.writer.fetch_event_link_edges())
         written = 0
         for new_event in new_contexts:
             anchors = self.anchor_detector.detect_anchors(new_event=new_event, candidate_events=candidate_pool)
@@ -43,13 +42,11 @@ class PostWriteEventLinker(EventLinker):
                 new_event=new_event,
                 anchors=anchors,
                 context_by_id=context_by_id,
-                event_graph=event_graph,
             )
             written += self.writer.apply_event_edge_mutations(
                 add_edges=plan.add_edges,
                 remove_edges=plan.remove_edges,
             )
-            event_graph.apply_mutation_plan(plan)
             self._context_by_id[new_event.event_id] = new_event
             candidate_pool.append(new_event)
             self.anchor_detector.register_new(new_event)

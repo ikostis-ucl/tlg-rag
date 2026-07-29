@@ -44,17 +44,12 @@ class KGGenerationConfig:
 
     # ── EVENT linking (EVENT->EVENT relations) ────────────────────────────────
     event_linking_strategy: str
-    event_link_relation_judge_band_low: float
-    event_link_stable_restatement_similarity: float
     event_link_max_predecessors: int
     event_link_thread_attach_threshold: float
-    event_link_llm_model: str
 
     # ── Ablation (only active when ablation_mode=True) ────────────────────────
     ablation_mode: bool
     abl_no_thread_isolation: bool
-    abl_uniform_relations: bool
-    abl_no_relation_judge: bool
     abl_no_dedup_judge: bool
 
     # ── Inference pipeline ────────────────────────────────────────────────────
@@ -286,23 +281,7 @@ def get_kg_generation_config() -> KGGenerationConfig:
         env_var="EVENT_LINKING_STRATEGY",
         choices=["thread_cluster"],
         default="thread_cluster",
-        help="How EVENT nodes are anchored before creating SUPERSEDES/AMENDED_BY/STABLE_WITH edges",
-    )
-    parser.add_argument(
-        "--event-link-relation-judge-band-low",
-        env_var="EVENT_LINK_RELATION_JUDGE_BAND_LOW",
-        type=float,
-        default=0.80,
-        help="Cosine floor above which the LLM relation judge is consulted for a "
-             "no-numeric-delta pair; below it the pair defaults to SUPERSEDES",
-    )
-    parser.add_argument(
-        "--event-link-stable-restatement-similarity",
-        env_var="EVENT_LINK_STABLE_RESTATEMENT_SIMILARITY",
-        type=float,
-        default=0.92,
-        help="Cosine at/above which a no-numeric-delta pair is labeled STABLE_WITH as a "
-             "restatement of the same fact (checked after the numeric-delta test)",
+        help="How EVENT nodes are anchored before linking with untyped SAME_THREAD edges",
     )
     parser.add_argument(
         "--event-link-max-predecessors",
@@ -319,12 +298,6 @@ def get_kg_generation_config() -> KGGenerationConfig:
         help="Cosine similarity at/above which an event joins an existing subject "
              "thread (thread_cluster strategy); below it starts a new thread",
     )
-    parser.add_argument(
-        "--event-link-llm-model",
-        env_var="EVENT_LINK_LLM_MODEL",
-        default="llama-3.1-8b-instant",
-        help="Groq model for borderline anchor/relation judgments during EVENT linking",
-    )
     # ── Ablation (graph-construction; only active with --ablation-mode) ───────
     parser.add_argument(
         "--ablation-mode",
@@ -337,18 +310,6 @@ def get_kg_generation_config() -> KGGenerationConfig:
         env_var="ABL_NO_THREAD_ISOLATION",
         action="store_true",
         help="Ablation: anchor events over all candidates, ignoring subject-thread partitioning",
-    )
-    parser.add_argument(
-        "--abl-uniform-relations",
-        env_var="ABL_UNIFORM_RELATIONS",
-        action="store_true",
-        help="Ablation: label every temporally-valid event pair STABLE_WITH (no SUPERSEDES/AMENDED_BY)",
-    )
-    parser.add_argument(
-        "--abl-no-relation-judge",
-        env_var="ABL_NO_RELATION_JUDGE",
-        action="store_true",
-        help="Ablation: never call the LLM relation judge; borderline pairs use the deterministic default",
     )
     parser.add_argument(
         "--abl-no-dedup-judge",
@@ -410,15 +371,10 @@ def get_kg_generation_config() -> KGGenerationConfig:
         event_splitting_model=args.event_splitting_model,
         dedup_llm_model=args.dedup_llm_model,
         event_linking_strategy=args.event_linking_strategy,
-        event_link_relation_judge_band_low=args.event_link_relation_judge_band_low,
-        event_link_stable_restatement_similarity=args.event_link_stable_restatement_similarity,
         event_link_max_predecessors=args.event_link_max_predecessors,
         event_link_thread_attach_threshold=args.event_link_thread_attach_threshold,
-        event_link_llm_model=args.event_link_llm_model,
         ablation_mode=args.ablation_mode,
         abl_no_thread_isolation=args.abl_no_thread_isolation,
-        abl_uniform_relations=args.abl_uniform_relations,
-        abl_no_relation_judge=args.abl_no_relation_judge,
         abl_no_dedup_judge=args.abl_no_dedup_judge,
         retriever_mode=args.retriever_mode,
         local_top_k=args.local_top_k,

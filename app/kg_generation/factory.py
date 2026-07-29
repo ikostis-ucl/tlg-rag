@@ -54,14 +54,9 @@ def build_kg_generation_pipeline(
         model_cache_dir: str = "assets/model_cache",
         dedup_llm_model: str = "llama-3.1-8b-instant",
         event_linking_strategy: str = "thread_cluster",
-        event_link_relation_judge_band_low: float = 0.80,
-        event_link_stable_restatement_similarity: float = 0.92,
         event_link_max_predecessors: int = 3,
         event_link_thread_attach_threshold: float = 0.80,
-        event_link_llm_model: str = "llama-3.1-8b-instant",
         abl_no_thread_isolation: bool = False,
-        abl_uniform_relations: bool = False,
-        abl_no_relation_judge: bool = False,
         abl_no_dedup_judge: bool = False,
         debug: bool = False,
 ) -> KGGenerationPipeline:
@@ -101,8 +96,7 @@ def build_kg_generation_pipeline(
     # attached to the nearest member of its thread with one untyped SAME_THREAD edge;
     # there are no typed state-transition edges (SUPERSEDES/STABLE_WITH) and no relation
     # judge. The as-of-query boundary is resolved at retrieval time, per thread, by the
-    # TIMEPOINT closest to the query. The event_link_* / abl_*_relation* arguments are
-    # kept for config parity but are unused by this linker.
+    # TIMEPOINT closest to the query.
     relationship_creator = SameThreadLinker(debug=debug)
     if strategy_name == "thread_cluster":
         anchor_detector = ThreadClusterAnchorDetector(
