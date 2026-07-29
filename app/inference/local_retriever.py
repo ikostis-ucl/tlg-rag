@@ -201,9 +201,28 @@ class LocalRetriever(_BaseRetriever):
                 return []
 
             anchor_dt: datetime | None = None
+            on_cutoff_dt: datetime | None = None
+            fetch_dates = False
             if query_tp and bound in {"before", "after"}:
                 canonical_tp = _parse_query_timepoint_iso(query_tp, bound)
                 anchor_dt = _parse_timepoint_datetime(canonical_tp or query_tp)
+            elif query_tp and bound == "none":
+                # Undirected "on"/exact-date query (a genuine in-query date, not the
+                # echoed feeder dateline). There is no directional graph filter here, so
+                # anchor the ranking to the queried period and mask events dated after it
+                # (TempRALM Eq. 5). Anchor at the period end so the score reflects the
+                # as-of-query state; the mask keeps undated events (they fall back to the
+                # semantic term alone) rather than dropping them.
+                canonical_end = _parse_query_timepoint_iso(query_tp, "before")
+                anchor_dt = _parse_timepoint_datetime(canonical_end or query_tp)
+                on_cutoff_dt = anchor_dt
+                if on_cutoff_dt is not None and (
+                        on_cutoff_dt.hour, on_cutoff_dt.minute, on_cutoff_dt.second
+                ) == (0, 0, 0):
+                    on_cutoff_dt = on_cutoff_dt.replace(
+                        hour=23, minute=59, second=59, microsecond=999999
+                    )
+                fetch_dates = True
 
             if query_tp and bound in {"before", "after"}:
                 timepoints = self._collect_timepoints(actor_ids, detail_ids)
@@ -220,7 +239,9 @@ class LocalRetriever(_BaseRetriever):
             else:
                 tp_ids = None
 
-            candidates = self._get_candidate_events(actor_ids, detail_ids, tp_ids)
+            candidates = self._get_candidate_events(
+                actor_ids, detail_ids, tp_ids, fetch_dates=fetch_dates
+            )
             if not candidates:
                 self._debug_no_results(
                     "no_candidate_events",
@@ -245,7 +266,9 @@ class LocalRetriever(_BaseRetriever):
                 )
                 return []
 
-            passages = self._rank_boundary_events(boundary_events, finalized_query, anchor_dt)
+            passages = self._rank_boundary_events(
+                boundary_events, finalized_query, anchor_dt, future_cutoff_dt=on_cutoff_dt
+            )
             if not passages:
                 with_text = sum(1 for event in boundary_events if event.text)
                 self._debug_no_results(
@@ -332,6 +355,7 @@ class LocalRetriever(_BaseRetriever):
             actor_ids: list[str],
             detail_ids: list[str],
             tp_ids: list[str] | None,
+            fetch_dates: bool = False,
     ) -> list[_CandidateEvent]:
         engine = self._engine()
         result: dict[str, _CandidateEvent] = {}
@@ -383,6 +407,19 @@ class LocalRetriever(_BaseRetriever):
                     ev = _parse_row_with_tp(row)
                     if ev and ev.event_id not in result:
                         result[ev.event_id] = ev
+            elif fetch_dates:
+                # "on"/exact-date path: keep every anchored event (OPTIONAL MATCH so
+                # undated events survive) and carry its timepoint for temporal ranking.
+                cypher = (
+                    f"MATCH (a:ACTOR)-[:IS_INVOLVED_IN]->(e:EVENT) "
+                    f"WHERE a.id IN {arr} "
+                    f"OPTIONAL MATCH (e)-[:OCCURRED_ON]->(t:TIMEPOINT) "
+                    f"RETURN DISTINCT e.id, e.evidence_id, e.text, e.source_evidence_id, t.iso_datetime"
+                )
+                for row in engine.execute(cypher, proj5):
+                    ev = _parse_row_with_tp(row)
+                    if ev and ev.event_id not in result:
+                        result[ev.event_id] = ev
             else:
                 cypher = (
                     f"MATCH (a:ACTOR)-[:IS_INVOLVED_IN]->(e:EVENT) "
@@ -400,6 +437,18 @@ class LocalRetriever(_BaseRetriever):
                 cypher = (
                     f"MATCH (d:DETAIL)-[:IS_DETAIL_OF]->(e:EVENT)-[:OCCURRED_ON]->(t:TIMEPOINT) "
                     f"WHERE d.id IN {arr} AND t.id IN {tarr} "
+                    f"RETURN DISTINCT e.id, e.evidence_id, e.text, e.source_evidence_id, t.iso_datetime"
+                )
+                for row in engine.execute(cypher, proj5):
+                    ev = _parse_row_with_tp(row)
+                    if ev and ev.event_id not in result:
+                        result[ev.event_id] = ev
+            elif fetch_dates:
+                # "on"/exact-date path (see the ACTOR branch above).
+                cypher = (
+                    f"MATCH (d:DETAIL)-[:IS_DETAIL_OF]->(e:EVENT) "
+                    f"WHERE d.id IN {arr} "
+                    f"OPTIONAL MATCH (e)-[:OCCURRED_ON]->(t:TIMEPOINT) "
                     f"RETURN DISTINCT e.id, e.evidence_id, e.text, e.source_evidence_id, t.iso_datetime"
                 )
                 for row in engine.execute(cypher, proj5):
@@ -564,12 +613,16 @@ class LocalRetriever(_BaseRetriever):
             events: list[_CandidateEvent],
             finalized_query: str,
             anchor_dt: datetime | None,
+            future_cutoff_dt: datetime | None = None,
     ) -> list[str]:
         """Rank boundary events by the paper Eq. 1 score and return the top-k texts.
 
         s_rank(e, q) = mu_sem * cos(q, e) + mu_time * exp(-|dt(e) - tau| / sigma).
         When no query timepoint is available (anchor_dt is None), ranking uses the
-        semantic term alone.
+        semantic term alone. When ``future_cutoff_dt`` is set (the undirected
+        "on"/exact-date path), events dated strictly after it are masked out
+        (TempRALM Eq. 5); the before/after paths are already graph-filtered and pass
+        ``future_cutoff_dt=None`` so nothing is masked there.
         """
         first_event_by_text: dict[str, _CandidateEvent] = {}
         for event in events:
@@ -586,16 +639,24 @@ class LocalRetriever(_BaseRetriever):
         scored: list[tuple[str, float]] = []
         for idx, text in enumerate(texts):
             s_sem = float(semantic_scores[idx])
+            event = first_event_by_text[text]
+            event_dt = (
+                _parse_timepoint_datetime(event.iso_datetime) if event.iso_datetime else None
+            )
+            # TempRALM Eq. 5 future mask (only on the "on"/exact-date path).
+            if (
+                    future_cutoff_dt is not None
+                    and event_dt is not None
+                    and event_dt > future_cutoff_dt
+            ):
+                continue
             if anchor_dt is None:
                 combined = s_sem
             else:
                 s_time = 0.0
-                event = first_event_by_text[text]
-                if event.iso_datetime:
-                    event_dt = _parse_timepoint_datetime(event.iso_datetime)
-                    if event_dt is not None:
-                        days_diff = abs((event_dt - anchor_dt).days)
-                        s_time = float(np.exp(-days_diff / self.time_decay_sigma_days))
+                if event_dt is not None:
+                    days_diff = abs((event_dt - anchor_dt).days)
+                    s_time = float(np.exp(-days_diff / self.time_decay_sigma_days))
                 combined = self.mu_sem * s_sem + self.mu_time * s_time
             scored.append((text, combined))
 
